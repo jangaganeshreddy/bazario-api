@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Env & secrets — NEVER commit
+.env
+.env.*
+!.env.example
+
+# Local embedded DB (PGlite)
+.pglite/
+*.pglite
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Drizzle local artifacts
+drizzle/meta/_journal.json.bak
+
+# Misc
+.cache/
+tmp/

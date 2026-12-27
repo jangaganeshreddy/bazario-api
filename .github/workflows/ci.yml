@@ -1,0 +1,69 @@
+name: CI
+
+# V1: staging only (no production pipeline yet).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # ── Validate: lint, type-check, test (on embedded Postgres), build ──────────
+  # Needs NO secrets — tests run against in-process PGlite, so this is green on
+  # a free GitHub account and on PRs from forks.
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Verify migrations are in sync with the schema
+        run: |
+          npm run db:generate
+          git diff --exit-code drizzle || (echo "::error::Run 'npm run db:generate' and commit the migration." && exit 1)
+
+      - name: Unit tests
+        run: npm test
+
+      - name: E2E tests (embedded Postgres)
+        run: npm run test:e2e
+
+      - name: Build
+        run: npm run build
+
+  # ── Deploy to STAGING on push to main ───────────────────────────────────────
+  # Uses the `staging` GitHub Environment (environment secrets require a public
+  # repo on the free plan, or GitHub Pro for private; otherwise move the secret
+  # to repository-level Actions secrets and delete the `environment:` line).
+  deploy-staging:
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Trigger staging deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "No RENDER_DEPLOY_HOOK_URL secret set — skipping deploy. Add it to the 'staging' environment to enable."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Staging deploy triggered."
