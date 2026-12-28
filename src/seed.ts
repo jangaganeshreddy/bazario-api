@@ -94,7 +94,25 @@ async function seed() {
     return created;
   }
 
-  const img = (q: string) => [`https://picsum.photos/seed/${encodeURIComponent(q)}/600/600`];
+  // Verified, content-matched product photos (each image shows the actual product).
+  // Sources: Unsplash & Pexels free-to-use CDNs; keys map 1:1 to the products below.
+  const u = (id: string) => `https://images.unsplash.com/photo-${id}?w=600&q=80&auto=format&fit=crop`;
+  const px = (id: string) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=600`;
+  const IMAGES: Record<string, string> = {
+    phone1: u('1511707171634-5f897ff02aa9'), // smartphone
+    laptop1: u('1496181133206-80ce9b88a853'), // laptop
+    earbuds: u('1590658268037-6bf12165a8df'), // wireless earbuds
+    camera: u('1526170375885-4d8ecf77b99f'), // camera
+    keyboard: u('1587829741301-dc798b83add3'), // keyboard
+    shoes: u('1542291026-7eec264c27ff'), // running shoe
+    wallet: u('1627123424574-724758594e93'), // leather wallet
+    cookware: px('30981355'), // stainless steel cookware set
+    mug: u('1514228742587-6b1558fcca3d'), // travel mug
+    book: u('1544716278-ca5e3f4abd8c'), // open book
+    fishing: px('39390834'), // fishing rods + reels combo
+    scam: u('1510557880182-3d4d3cba35a5'), // smartphone (scam listing)
+  };
+  const img = (q: string) => [IMAGES[q] ?? u('1511707171634-5f897ff02aa9')];
 
   // Establish a realistic median in Electronics first.
   await add(official, { title: 'Bazario Smartphone X', description: '6.5" OLED, 128GB, dual camera', priceCents: 2499900, currency: 'INR', condition: 'NEW', stock: 25, categoryId: cat.electronics, imageUrls: img('phone1') }, true);
