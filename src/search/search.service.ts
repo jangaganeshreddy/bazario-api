@@ -8,6 +8,17 @@ import type { AiSearchDto } from './dto/search.dto.js';
 
 const RETRIEVE_K = 24;
 
+/**
+ * Max cosine distance (pgvector `<=>`, range 0–2) for a product to count as
+ * relevant to a query. Measured against the live catalog with the local
+ * all-MiniLM-L6-v2 model: genuine matches (incl. conversational phrasings like
+ * "something to cook pasta" → 0.70, "a good book to read" → 0.72) stay under
+ * this, while off-catalog queries (refrigerator 0.75, "sex toys" 0.75, winter
+ * jacket 0.78, playstation 0.85) fall above it. Beyond this we return nothing
+ * rather than dumping unrelated items. Tunable via SEMANTIC_MAX_DISTANCE.
+ */
+const SEMANTIC_MAX_DISTANCE = Number(process.env.SEMANTIC_MAX_DISTANCE ?? '0.74');
+
 export interface SearchResult {
   items: ProductCard[];
   mode: 'semantic' | 'keyword';
@@ -41,14 +52,23 @@ export class SearchService {
         const [qvec] = await this.embeddings.embed([dto.query]);
         const distance = sql<number>`${products.embedding} <=> ${sql`${JSON.stringify(qvec)}::vector`}`;
         const rows = await this.drizzle.db
-          .select({ id: products.id })
+          .select({ id: products.id, distance })
           .from(products)
           .innerJoin(sellers, eq(products.sellerId, sellers.id))
           .where(and(...this.filters(dto), isNotNull(products.embedding)))
           .orderBy(distance)
           .limit(RETRIEVE_K);
-        const items = await this.productsSvc.cardsByIds(rows.map((r) => r.id));
-        if (items.length > 0) return { items, mode: 'semantic' };
+        // Only keep rows the model considers actually relevant, so an
+        // off-catalog query ("refrigerator", "sex toys") returns nothing
+        // instead of the nearest unrelated products.
+        const relevant = rows.filter((r) => Number(r.distance) <= SEMANTIC_MAX_DISTANCE);
+        // If semantic retrieval ran (catalog has embedded rows), trust its
+        // relevance verdict — return the filtered set even when it's empty,
+        // rather than falling through to a looser keyword dump.
+        if (rows.length > 0) {
+          const items = await this.productsSvc.cardsByIds(relevant.map((r) => r.id));
+          return { items, mode: 'semantic' };
+        }
       } catch (err) {
         this.logger.warn(`semantic search fell back to keyword: ${(err as Error).message}`);
       }

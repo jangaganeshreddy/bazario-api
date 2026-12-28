@@ -34,12 +34,26 @@ export class AssistantService {
     const result = await this.search.aiSearch({ query: message });
     const products = result.items.slice(0, 6);
 
-    if (!this.llm.isAvailable() || products.length === 0) {
+    // Nothing relevant in the catalog (off-catalog or things we don't stock yet).
+    // Be honest rather than dumping unrelated products.
+    if (products.length === 0) {
       return {
         reply:
-          products.length > 0
-            ? 'Here are some products that match your request.'
-            : "I couldn't find matching products right now. Try different words or broaden your budget.",
+          "Sorry — we don't have anything matching that on Bazario right now. " +
+          "We're onboarding new sellers and products all the time, so it's worth checking " +
+          'back in a few days. In the meantime, try describing it differently or browse our categories.',
+        products,
+        grounded: true,
+      };
+    }
+
+    // We have relevant matches but no LLM to write a tailored reply.
+    if (!this.llm.isAvailable()) {
+      return {
+        reply:
+          products.length === 1
+            ? 'I found one product that matches what you asked for:'
+            : `I found ${products.length} products that match what you asked for:`,
         products,
         grounded: true,
       };
