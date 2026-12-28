@@ -33,9 +33,11 @@ export class AssistantService {
   async chat(message: string): Promise<ChatResponse> {
     const result = await this.search.aiSearch({ query: message });
     const products = result.items.slice(0, 6);
+    // 'suggested' = no exact match, but the shopper wants gift ideas, so these
+    // are popular picks rather than literal matches. Word the reply honestly.
+    const suggested = result.mode === 'suggested';
 
-    // Nothing relevant in the catalog (off-catalog or things we don't stock yet).
-    // Be honest rather than dumping unrelated products.
+    // Nothing relevant and not a gift-idea request: be honest, don't invent.
     if (products.length === 0) {
       return {
         reply:
@@ -47,16 +49,14 @@ export class AssistantService {
       };
     }
 
-    // We have relevant matches but no LLM to write a tailored reply.
+    // No LLM available (e.g. free-tier quota used up): write the reply ourselves.
     if (!this.llm.isAvailable()) {
-      return {
-        reply:
-          products.length === 1
-            ? 'I found one product that matches what you asked for:'
-            : `I found ${products.length} products that match what you asked for:`,
-        products,
-        grounded: true,
-      };
+      const reply = suggested
+        ? "I couldn't pin down an exact match, but here are some popular picks on Bazario that make thoughtful gifts — take a look:"
+        : products.length === 1
+          ? 'I found one product that matches what you asked for:'
+          : `I found ${products.length} products that match what you asked for:`;
+      return { reply, products, grounded: true };
     }
 
     const context = products
@@ -67,18 +67,26 @@ export class AssistantService {
       )
       .join('\n');
 
+    const system = suggested
+      ? "You are Bazario's shopping assistant helping choose a gift. We have NO exact match for the " +
+        'request, so the listed items are popular picks offered as ideas. Recommend 1–2 as thoughtful ' +
+        'gift options and make clear they are suggestions, not an exact match. Recommend ONLY from the ' +
+        'provided products — never invent items or links. Be warm and concise (2–4 sentences).'
+      : "You are Bazario's shopping assistant. Recommend ONLY from the provided products — " +
+        'never invent items or links. Be concise (2–4 sentences). Mention seller trust when relevant.';
+    const prompt = suggested
+      ? `Shopper asked: "${message}"\n\nWe have no exact match, but these are popular on Bazario:\n${context}\n\nSuggest 1–2 as thoughtful gift ideas and briefly say why.`
+      : `Shopper asked: "${message}"\n\nAvailable products:\n${context}\n\nRecommend the best matches and briefly say why.`;
+
     try {
-      const reply = await this.llm.complete({
-        temperature: 0.4,
-        system:
-          "You are Bazario's shopping assistant. Recommend ONLY from the provided products — " +
-          'never invent items or links. Be concise (2–4 sentences). Mention seller trust when relevant.',
-        prompt: `Shopper asked: "${message}"\n\nAvailable products:\n${context}\n\nRecommend the best matches and briefly say why.`,
-      });
+      const reply = await this.llm.complete({ temperature: 0.4, system, prompt });
       return { reply, products, grounded: true };
     } catch (err) {
       this.logger.warn(`assistant LLM fell back: ${(err as Error).message}`);
-      return { reply: 'Here are some products that match your request.', products, grounded: true };
+      const reply = suggested
+        ? 'I couldn\u2019t find an exact match, but here are some popular picks that make great gifts:'
+        : 'Here are some products that match your request.';
+      return { reply, products, grounded: true };
     }
   }
 

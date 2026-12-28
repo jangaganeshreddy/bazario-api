@@ -59,6 +59,22 @@ describe('AssistantService.chat', () => {
     expect(llm.complete).not.toHaveBeenCalled();
   });
 
+  it('offers popular picks as gift ideas for a gift query with no exact match', async () => {
+    search.aiSearch.mockResolvedValue({
+      items: [card('Insulated Travel Mug'), card('Leather Wallet')],
+      mode: 'suggested',
+    });
+    llm.isAvailable.mockReturnValue(false);
+
+    const res = await service.chat('what to give to my GF to get her in mood');
+
+    expect(res.products).toHaveLength(2);
+    expect(res.reply.toLowerCase()).toContain('popular picks');
+    expect(res.reply.toLowerCase()).toContain('gift');
+    // Honest: it is a suggestion, not a claimed exact match.
+    expect(res.reply.toLowerCase()).toContain("couldn't pin down an exact match");
+  });
+
   it('asks the LLM to explain the matches when it is available', async () => {
     search.aiSearch.mockResolvedValue({
       items: [card('Wireless Earbuds Pro'), card('4K Action Camera')],

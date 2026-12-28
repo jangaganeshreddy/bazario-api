@@ -21,8 +21,28 @@ const SEMANTIC_MAX_DISTANCE = Number(process.env.SEMANTIC_MAX_DISTANCE ?? '0.74'
 
 export interface SearchResult {
   items: ProductCard[];
-  mode: 'semantic' | 'keyword';
+  mode: 'semantic' | 'keyword' | 'suggested';
   total?: number;
+}
+
+/**
+ * Does the query read like the shopper wants a gift / recommendation rather
+ * than a specific product? Those deserve helpful suggestions when nothing
+ * matches exactly ("what to give my GF…" → show popular picks), whereas a
+ * direct availability question for an unstocked item ("do you have sex toys")
+ * should honestly return nothing. Distance alone can't tell these apart —
+ * both sit ~0.78 — so we read intent from the wording.
+ */
+function isGiftIntent(query: string): boolean {
+  const q = query.toLowerCase();
+  return (
+    /\b(gift|gifts|present|presents|surprise|anniversary|birthday|valentine)\b/.test(q) ||
+    /\b(recommend|recommendation|suggest|suggestion|idea|ideas)\b/.test(q) ||
+    /\bwhat (to|should i|can i) (give|gift|buy|present)\b/.test(q) ||
+    /\bfor (my|his|her|their) (gf|bf|girlfriend|boyfriend|wife|husband|partner|mom|mum|mother|dad|father|sister|brother|friend|son|daughter|parents|boss|colleague)\b/.test(q) ||
+    /\bin (the )?mood\b/.test(q) ||
+    /\bget (her|him|them|my \w+) (something|a gift|in)\b/.test(q)
+  );
 }
 
 @Injectable()
@@ -62,12 +82,19 @@ export class SearchService {
         // off-catalog query ("refrigerator", "sex toys") returns nothing
         // instead of the nearest unrelated products.
         const relevant = rows.filter((r) => Number(r.distance) <= SEMANTIC_MAX_DISTANCE);
-        // If semantic retrieval ran (catalog has embedded rows), trust its
-        // relevance verdict — return the filtered set even when it's empty,
-        // rather than falling through to a looser keyword dump.
-        if (rows.length > 0) {
+        if (relevant.length > 0) {
           const items = await this.productsSvc.cardsByIds(relevant.map((r) => r.id));
           return { items, mode: 'semantic' };
+        }
+        // Nothing matched closely. If the shopper is fishing for gift ideas,
+        // be a helpful human and offer popular picks instead of a cold "no".
+        // A direct request for something we don't stock gets an honest empty.
+        if (rows.length > 0) {
+          if (isGiftIntent(dto.query)) {
+            const items = await this.recommendations(undefined, 8);
+            if (items.length > 0) return { items, mode: 'suggested' };
+          }
+          return { items: [], mode: 'semantic' };
         }
       } catch (err) {
         this.logger.warn(`semantic search fell back to keyword: ${(err as Error).message}`);
